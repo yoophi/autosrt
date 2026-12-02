@@ -18,3 +18,7 @@ Prefer a reviewer with its own `TD_CONTEXT_ID`; never name one who did not revie
 Run `td usage` or `td <command> --help`.
 
 <!-- td-agent-instructions:end -->
+
+## Cargo
+
+Run Cargo through cargo gc: `cargo gc build`, `cargo gc test`, `cargo gc clippy`, and so on.
