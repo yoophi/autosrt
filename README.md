@@ -183,10 +183,12 @@ flowchart LR
 ## 개발 및 검증
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test --locked
+cargo gc fmt --check
+cargo gc clippy --all-targets -- -D warnings
+cargo gc test --locked
 ```
+
+`cargo gc`는 [cargo-gc](https://github.com/leostera/cargo-gc)로, 일반 Cargo 명령을 그대로 실행한 뒤 더 이상 쓸 수 없는 빌드 산출물을 정리합니다. `brew tap leostera/cargo-gc https://github.com/leostera/cargo-gc && brew install leostera/cargo-gc/cargo-gc` 또는 `cargo install cargo-gc --locked`로 설치합니다.
 
 도메인 테스트는 한국어, 시간 경계, 빈 전사와 잘못된 구간을 검증합니다. CLI 통합 테스트는 가짜 실행파일로 URL·로컬 입력 분기, 인자 전달, 파일 보호, 오류·취소를 검사하며 인터넷이나 모델을 요구하지 않습니다. PTY 기반 테스트로 TUI 취소와 터미널 상태 복구도 검사합니다. 통합 테스트 fixture 실행에는 Python 3가 필요합니다. 실제 음성 인식 품질은 설치한 엔진·모델과 실제 미디어를 사용해 별도로 확인해야 합니다.
 
