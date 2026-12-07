@@ -1,4 +1,4 @@
-use crate::domain::{Input, Segment, SubtitleMode, render_srt};
+use crate::domain::{Input, Segment, SubtitleMode, VideoMetadata, render_srt};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -66,6 +66,7 @@ pub trait SubtitleStore: Send + Sync {
 pub struct CaptionDocument {
     pub stem: String,
     pub srt: String,
+    pub language: Option<String>,
 }
 pub trait CaptionSource: Send + Sync {
     fn fetch(
@@ -76,7 +77,11 @@ pub trait CaptionSource: Send + Sync {
         ctx: &Context,
     ) -> Result<Option<CaptionDocument>>;
 }
+pub trait MetadataSource: Send + Sync {
+    fn fetch_metadata(&self, url: &str, work: &Path, ctx: &Context) -> Result<VideoMetadata>;
+}
 pub struct Pipeline {
+    pub metadata: Box<dyn MetadataSource>,
     pub downloader: Box<dyn Downloader>,
     pub captions: Box<dyn CaptionSource>,
     pub extractor: Box<dyn AudioExtractor>,
@@ -89,6 +94,7 @@ pub struct Request {
     pub force: bool,
     pub mode: SubtitleMode,
     pub language: String,
+    pub model_name: Option<String>,
 }
 impl Pipeline {
     fn transcribe(&self, req: &Request, work: &Path, ctx: &Context) -> Result<CaptionDocument> {
@@ -107,6 +113,7 @@ impl Pipeline {
         let transcript = self.transcriber.transcribe(&audio, work, ctx)?;
         let srt = render_srt(&transcript).map_err(Error::Message)?;
         Ok(CaptionDocument {
+            language: (req.language != "auto").then(|| req.language.clone()),
             stem: media
                 .file_stem()
                 .unwrap_or_default()
@@ -146,6 +153,23 @@ impl Pipeline {
                 }
             } else {
                 self.store.check_target(output, media, req.force)?;
+            }
+            if !local {
+                let targets = if mode == SubtitleMode::Both {
+                    vec![
+                        with_source(output, "auto"),
+                        with_source(output, "transcribed"),
+                    ]
+                } else {
+                    vec![output.clone()]
+                };
+                for target in targets {
+                    self.store.check_target(
+                        &target.with_extension("info.json"),
+                        media,
+                        req.force,
+                    )?;
+                }
             }
         }
         let mut docs = Vec::new();
@@ -215,10 +239,47 @@ impl Pipeline {
         for output in &outputs {
             self.store.check_target(output, media, req.force)?;
         }
+        let mut sidecars = Vec::new();
+        if let Input::Youtube(url) = &req.input {
+            ctx.stage("Preparing video metadata")?;
+            let video = self.metadata.fetch_metadata(url, work, ctx)?;
+            for ((source, doc), output) in docs.iter().zip(&outputs) {
+                let path = output.with_extension("info.json");
+                if outputs.contains(&path) {
+                    return Err(Error::Message(
+                        "Metadata path conflicts with subtitle output; use an .srt output filename"
+                            .into(),
+                    ));
+                }
+                self.store.check_target(&path, media, req.force)?;
+                let data = serde_json::json!({
+                    "schema_version": 1,
+                    "generator": {"name": "autosrt", "version": env!("CARGO_PKG_VERSION")},
+                    "video": video,
+                    "subtitle": {
+                        "file": output.file_name().unwrap_or_default().to_string_lossy(),
+                        "source": if *source == "auto" { "youtube_auto" } else { "transcription" },
+                        "requested_language": req.language,
+                        "language": doc.language,
+                        "model": if *source == "transcribed" { req.model_name.as_deref() } else { None },
+                    }
+                });
+                let json = serde_json::to_string_pretty(&data)
+                    .map_err(|e| Error::Message(e.to_string()))?
+                    + "\n";
+                sidecars.push((path, json));
+            }
+        }
         ctx.stage("Writing subtitles")?;
         for ((_, doc), output) in docs.iter().zip(&outputs) {
             ctx.check()?;
             self.store.save(output, &doc.srt, req.force)?;
+        }
+        for (path, json) in sidecars {
+            ctx.check()?;
+            self.store.save(&path, &json, req.force)?;
+            ctx.events
+                .emit(Event::Log(format!("Metadata: {}", path.display())));
         }
         Ok(outputs)
     }

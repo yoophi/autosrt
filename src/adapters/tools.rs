@@ -1,9 +1,9 @@
 use crate::{
     application::{
-        AudioExtractor, CaptionDocument, CaptionSource, Context, Downloader, Error, Event, Result,
-        Transcriber,
+        AudioExtractor, CaptionDocument, CaptionSource, Context, Downloader, Error, Event,
+        MetadataSource, Result, Transcriber,
     },
-    domain::{Input, Segment},
+    domain::{Input, Segment, VideoMetadata},
 };
 use serde::Deserialize;
 use std::{
@@ -205,30 +205,68 @@ fn percent(line: &str) -> Option<f64> {
         .map(|n| n.clamp(0.0, 100.0))
 }
 
+fn youtube_info(url: &str, work: &Path, ctx: &Context) -> Result<serde_json::Value> {
+    ctx.check()?;
+    let cache = work.join("video-metadata.json");
+    if cache.is_file() {
+        return serde_json::from_slice(&std::fs::read(cache)?)
+            .map_err(|e| Error::Message(format!("Invalid cached metadata: {e}")));
+    }
+    let tool = find_tool("yt-dlp")?;
+    let mut metadata = String::new();
+    run(
+        &tool,
+        &args(&[
+            "--ignore-config".as_ref(),
+            "--no-playlist".as_ref(),
+            "--skip-download".as_ref(),
+            "--dump-single-json".as_ref(),
+            "--".as_ref(),
+            url.as_ref(),
+        ]),
+        ctx,
+        |line| {
+            if line.starts_with('{') {
+                metadata.push_str(line);
+            }
+        },
+    )?;
+    let info: serde_json::Value = serde_json::from_str(&metadata)
+        .map_err(|e| Error::Message(format!("Invalid yt-dlp metadata: {e}")))?;
+    if !info.is_object() || info["id"].as_str().is_none_or(str::is_empty) {
+        return Err(Error::Message("Invalid yt-dlp video metadata".into()));
+    }
+    std::fs::write(cache, metadata)?;
+    Ok(info)
+}
+
+impl MetadataSource for YtDlp {
+    fn fetch_metadata(&self, url: &str, work: &Path, ctx: &Context) -> Result<VideoMetadata> {
+        let info = youtube_info(url, work, ctx)?;
+        // Only publish descriptive fields, never signed media URLs or request headers.
+        let field = |key: &str| info[key].as_str().map(str::to_owned);
+        Ok(VideoMetadata {
+            id: field("id").unwrap(),
+            url: format!(
+                "https://www.youtube.com/watch?v={}",
+                info["id"].as_str().unwrap()
+            ),
+            title: field("title"),
+            channel: field("channel"),
+            channel_id: field("channel_id"),
+            channel_url: field("channel_url"),
+            upload_date: field("upload_date"),
+            duration_seconds: info["duration"].as_f64(),
+            description: field("description"),
+        })
+    }
+}
+
 pub struct YtDlp;
 impl Downloader for YtDlp {
     fn download(&self, url: &str, work: &Path, ctx: &Context) -> Result<PathBuf> {
         let tool = find_tool("yt-dlp")?;
-        // Inspect metadata before starting an unbounded live download.
-        let mut metadata = String::new();
-        run(
-            &tool,
-            &args(&[
-                "--ignore-config".as_ref(),
-                "--no-playlist".as_ref(),
-                "--dump-single-json".as_ref(),
-                "--".as_ref(),
-                url.as_ref(),
-            ]),
-            ctx,
-            |line| {
-                if line.starts_with('{') {
-                    metadata.push_str(line);
-                }
-            },
-        )?;
-        let info: serde_json::Value = serde_json::from_str(&metadata)
-            .map_err(|e| Error::Message(format!("Invalid yt-dlp metadata: {e}")))?;
+        let info = youtube_info(url, work, ctx)?;
         if info["is_live"].as_bool() == Some(true)
             || info["live_status"].as_str() == Some("is_upcoming")
         {
@@ -471,26 +509,7 @@ impl CaptionSource for YtDlp {
         ctx: &Context,
     ) -> Result<Option<CaptionDocument>> {
         let tool = find_tool("yt-dlp")?;
-        let mut metadata = String::new();
-        run(
-            &tool,
-            &args(&[
-                "--ignore-config".as_ref(),
-                "--no-playlist".as_ref(),
-                "--skip-download".as_ref(),
-                "--dump-single-json".as_ref(),
-                "--".as_ref(),
-                url.as_ref(),
-            ]),
-            ctx,
-            |line| {
-                if line.starts_with('{') {
-                    metadata.push_str(line);
-                }
-            },
-        )?;
-        let info: serde_json::Value = serde_json::from_str(&metadata)
-            .map_err(|e| Error::Message(format!("Invalid yt-dlp metadata: {e}")))?;
+        let info = youtube_info(url, work, ctx)?;
         if info["is_live"].as_bool() == Some(true)
             || matches!(
                 info["live_status"].as_str(),
@@ -593,6 +612,7 @@ impl CaptionSource for YtDlp {
         validate_downloaded_srt(&srt)?;
         Ok(Some(CaptionDocument {
             stem: id.into(),
+            language: Some(selected),
             srt,
         }))
     }

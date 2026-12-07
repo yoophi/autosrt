@@ -23,7 +23,7 @@ if os.environ.get('WAIT_TOOL')==name:
     print('waiting',flush=True);time.sleep(30)
 if name=='yt-dlp':
     if '--dump-single-json' in a:
-        print(json.dumps({'id':'test-video','is_live':bool(os.environ.get('LIVE_VIDEO')), 'language':'ko',
+        print(json.dumps({'id':'test-video','title':'한글 영상','channel':'테스트 채널','upload_date':'20261029','duration':12.5,'description':'설명\n둘째 줄','http_headers':{'Authorization':'secret'},'is_live':bool(os.environ.get('LIVE_VIDEO')), 'language':'ko',
             'automatic_captions':json.loads(os.environ.get('AUTO_TRACKS','{}'))}))
     elif '--write-auto-subs' in a:
         if os.environ.get('FAIL_CAPTIONS'): print('caption HTTP 403',file=sys.stderr);sys.exit(7)
@@ -987,5 +987,125 @@ fn invalid_options_and_loaded_config_do_not_attempt_caption_fallback() {
         );
         assert!(result.stdout.is_empty());
         assert!(!d.path().join("calls.jsonl").exists());
+    }
+}
+
+#[test]
+fn youtube_sidecars_cover_sources_and_reuse_metadata() {
+    for mode in [
+        "auto-only",
+        "auto-first",
+        "transcribe-only",
+        "transcribe-first",
+        "both",
+    ] {
+        let d = setup();
+        let r = with_captions(d.path(), mode)
+            .args(["--output", "한글 result.srt"])
+            .output()
+            .unwrap();
+        assert_ok(&r);
+        let paths = String::from_utf8(r.stdout).unwrap();
+        for path in paths.lines() {
+            let sidecar = d.path().join(path).with_extension("info.json");
+            let text = fs::read_to_string(sidecar).unwrap();
+            let data: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(data["schema_version"], 1);
+            assert_eq!(data["video"]["title"], "한글 영상");
+            assert_eq!(
+                data["video"]["url"],
+                "https://www.youtube.com/watch?v=test-video"
+            );
+            assert_eq!(data["video"]["duration_seconds"], 12.5);
+            assert_eq!(data["video"]["channel_id"], serde_json::Value::Null);
+            assert_eq!(data["subtitle"]["file"], path);
+            assert_eq!(data["subtitle"]["requested_language"], "ko");
+            let auto = mode.starts_with("auto") || path.contains(".auto.srt");
+            assert_eq!(
+                data["subtitle"]["source"],
+                if auto {
+                    "youtube_auto"
+                } else {
+                    "transcription"
+                }
+            );
+            assert_eq!(
+                data["subtitle"]["model"],
+                if auto {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::json!("model.bin")
+                }
+            );
+            assert!(!text.contains("secret"));
+            assert!(!text.contains("http_headers"));
+        }
+        let calls = fs::read_to_string(d.path().join("calls.jsonl")).unwrap();
+        assert_eq!(
+            calls
+                .lines()
+                .filter(|l| l.contains("--dump-single-json"))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn metadata_conflict_is_checked_before_publishing_and_force_replaces() {
+    let d = setup();
+    fs::write(d.path().join("result.info.json"), "preserve").unwrap();
+    let r = with_captions(d.path(), "auto-only")
+        .args(["-o", "result.srt"])
+        .output()
+        .unwrap();
+    assert_eq!(r.status.code(), Some(1));
+    assert!(!d.path().join("result.srt").exists());
+    assert!(!d.path().join("calls.jsonl").exists());
+    assert_eq!(
+        fs::read_to_string(d.path().join("result.info.json")).unwrap(),
+        "preserve"
+    );
+    assert_ok(
+        &with_captions(d.path(), "auto-only")
+            .args(["-o", "result.srt", "--force"])
+            .output()
+            .unwrap(),
+    );
+    let data: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(d.path().join("result.info.json")).unwrap())
+            .unwrap();
+    assert_eq!(data["subtitle"]["source"], "youtube_auto");
+}
+
+#[test]
+fn local_input_does_not_create_video_sidecar() {
+    let d = setup();
+    assert_ok(&command(d.path(), "한글 sample.part.mp3").output().unwrap());
+    assert!(!d.path().join("한글 sample.part.info.json").exists());
+}
+
+#[test]
+fn automatic_language_records_selected_track_and_transcription_auto_is_unknown() {
+    for mode in ["auto-only", "transcribe-only"] {
+        let d = setup();
+        let r = command(d.path(), "https://youtu.be/xxx")
+            .args(["--subtitle-mode", mode, "--language", "auto"])
+            .env("AUTO_TRACKS", r#"{"ko-orig":[{"ext":"srt"}]}"#)
+            .output()
+            .unwrap();
+        assert_ok(&r);
+        let data: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(d.path().join("test-video.info.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            data["subtitle"]["language"],
+            if mode == "auto-only" {
+                serde_json::json!("ko-orig")
+            } else {
+                serde_json::Value::Null
+            }
+        );
     }
 }

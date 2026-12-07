@@ -310,3 +310,33 @@ autosrt URL --subtitle-mode transcribe-only --language en --output spoken-en.srt
 `transcribe-first`는 전사 도구 누락, 모델 미설정·파일 부재, 미디어 다운로드·음성 추출·전사 실패에도 자동자막을 시도합니다. 인자 해석·입력 검증·설정 로딩 오류와 취소·출력 충돌·저장 오류는 대체 처리를 하지 않습니다. 자동자막에도 yt-dlp가 필요하고 형식 변환에는 ffmpeg가 필요하므로, 같은 의존성 부재로 대체 처리 역시 실패할 수 있습니다.
 
 `both`의 출력 소스는 stdout 경로 개수만으로 추정하지 말고 `.auto.srt` / `.transcribed.srt` 접미사로 구분하세요. `doctor`는 모델·Whisper까지 검사하므로 자동자막만 다운로드할 수 있는 환경에서도 실패할 수 있으며, 현재 자동자막 전용 진단 옵션은 없습니다.
+
+## YouTube 영상 메타데이터 JSON
+
+YouTube URL을 처리하면 각 SRT 옆에 `.info.json`을 자동 생성합니다. 기존 영상 ID 기반 파일명을 유지하며, 로컬 파일 입력에는 JSON을 생성하지 않습니다.
+
+```sh
+autosrt --no-tui 'https://youtu.be/VIDEO_ID' --subtitle-mode auto-only --language ko -o video.srt
+# video.srt + video.info.json
+```
+
+`both` 모드는 `video.auto.srt` / `video.auto.info.json`과 `video.transcribed.srt` / `video.transcribed.info.json`을 생성합니다. stdout에는 기존처럼 SRT 경로만 한 줄씩 출력합니다. 에이전트는 마지막 확장자 `.srt`를 `.info.json`으로 바꾸어 메타데이터를 읽을 수 있습니다.
+
+JSON 스키마 버전은 `schema_version: 1`입니다.
+
+| 필드 | 내용 |
+|---|---|
+| `generator` | AutoSRT 이름(`name`)과 버전(`version`) |
+| `video.id`, `video.url` | 영상 ID와 추적 매개변수를 제외한 원본 YouTube URL |
+| `video.title`, `video.description` | 제목과 설명 |
+| `video.channel`, `video.channel_id`, `video.channel_url` | 채널 이름, ID, URL |
+| `video.upload_date`, `video.duration_seconds` | 업로드 날짜(`YYYYMMDD`)와 길이(초) |
+| `subtitle.file` | 대응하는 SRT 파일명(디렉터리 제외) |
+| `subtitle.source` | `youtube_auto` 또는 `transcription` |
+| `subtitle.requested_language` | 설정/CLI 적용 후 요청 언어 |
+| `subtitle.language` | 자동 자막의 실제 선택 트랙 코드(예: `ko-orig`), 전사 시 요청 언어. 자동 언어 전사는 감지 결과를 별도로 수집하지 않아 `null` |
+| `subtitle.model` | 전사 모델 파일명(절대 경로 제외). 자동 자막은 `null` |
+
+제공되지 않은 정보는 `null`로 저장합니다. yt-dlp 원본 전체, 인증 헤더 및 서명된 미디어 다운로드 URL은 공개 JSON에 포함하지 않습니다. 이미 조회한 영상 메타데이터를 실행 내에서 재사용합니다.
+
+SRT와 JSON 모두 기존 파일이 있으면 `--force`가 필요합니다. 메타데이터 준비 실패는 새 결과 파일을 저장하기 전에 오류로 종료합니다. 각 파일은 원자적으로 저장하지만 여러 파일 전체가 하나의 트랜잭션은 아니므로 저장 도중 오류·취소 시 일부 파일이 남을 수 있습니다. 재시도 전에 출력 파일을 확인하세요.

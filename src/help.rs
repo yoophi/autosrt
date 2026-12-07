@@ -97,7 +97,7 @@ OUTPUT AND AUTOMATION:
   --no-tui does not open an interactive screen or prompt for input.
   Redirected/non-terminal execution also disables the TUI automatically.
   On success stdout contains generated SRT paths, one per line; in both mode,
-  automatic first when present, then transcription. No JSON output is provided.
+  automatic first when present, then transcription. JSON is saved to sidecar files, not stdout.
   Progress/warnings/errors go to stderr. Check exit status, not progress text.
   SRT files are UTF-8. Default directory is the current working directory;
   local filenames use <input-stem>.srt, including when the saved mode is both.
@@ -106,6 +106,25 @@ OUTPUT AND AUTOMATION:
   original local media is never overwritten. --keep-work preserves temporary
   files on success/failure/cancellation and reports their directory on stderr.
   After a late write error, inspect target files before retrying (see both above).
+
+VIDEO METADATA (YouTube only):
+  Each generated SRT has a UTF-8 JSON sidecar: video.srt -> video.info.json.
+  --output /tmp/result.srt -> /tmp/result.info.json. In both mode each source
+  has its own sidecar: result.auto.info.json and result.transcribed.info.json.
+  stdout still lists SRT paths only; replace the final extension with .info.json.
+  Local inputs do not create sidecars. No extra option is needed.
+  schema_version=1; generator contains name/version; video contains id, url,
+  title, channel, channel_id, channel_url, upload_date (YYYYMMDD),
+  duration_seconds and description. Missing values are null.
+  subtitle contains file (basename), source (youtube_auto or transcription),
+  requested_language, language and model (basename, transcription only).
+  For captions language is the selected track code (e.g. ko-orig); for
+  transcription it is the requested language, or null for auto detection.
+  The model field is null for captions. Raw yt-dlp payloads, signed media URLs
+  and request headers are not included. Video metadata is reused during the run.
+  Both SRT and JSON targets require --force if they exist. Metadata preparation
+  failure exits 1 before publishing. Writes are atomic per file, not as a set;
+  a late write error/cancellation can leave partial outputs. Inspect before retry.
 
 DEPENDENCIES AND DIAGNOSTICS:
   Automatic captions: yt-dlp; ffmpeg only when subtitle conversion is needed.

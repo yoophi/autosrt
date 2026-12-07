@@ -225,7 +225,12 @@ fn execute(cli: Cli) -> Result<()> {
     };
     let worker_ctx = ctx.clone();
     let tui = !cli.no_tui && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let model_name = model
+        .as_ref()
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned());
     let pipeline = Pipeline {
+        metadata: Box::new(YtDlp),
         downloader: Box::new(YtDlp),
         captions: Box::new(YtDlp),
         extractor: Box::new(Ffmpeg),
@@ -239,6 +244,7 @@ fn execute(cli: Cli) -> Result<()> {
     let work_path = work.path().to_owned();
     let req = Request {
         input,
+        model_name,
         output: cli.output,
         force: cli.force,
         mode,

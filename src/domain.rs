@@ -135,3 +135,18 @@ impl std::str::FromStr for SubtitleMode {
         }
     }
 }
+
+/// Stable, deliberately limited subset of public video metadata.
+#[derive(Debug, serde::Serialize)]
+pub struct VideoMetadata {
+    pub id: String,
+    pub url: String,
+    pub title: Option<String>,
+    pub channel: Option<String>,
+    pub channel_id: Option<String>,
+    pub channel_url: Option<String>,
+    /// YYYYMMDD as supplied by YouTube; absent values serialize as null.
+    pub upload_date: Option<String>,
+    pub duration_seconds: Option<f64>,
+    pub description: Option<String>,
+}
