@@ -7,7 +7,7 @@ case "$(uname -s)-$(uname -m)" in
   *) echo 'Release packaging currently requires macOS Apple Silicon.' >&2; exit 1 ;;
 esac
 export MACOSX_DEPLOYMENT_TARGET=15.0
-cargo build --release --locked --target "$target"
+cargo gc build --release --locked --target "$target"
 archive="autosrt-${version}-${target}"
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT HUP INT TERM
